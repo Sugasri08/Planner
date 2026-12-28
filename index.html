@@ -3,12 +3,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Study Planner</title>
 <link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#0f6e63">
+<meta name="theme-color" content="#d6246e">
 <meta name="claude:search" content="A minimal study planner with topics, notes, priority ordering and a timeline, plus a calendar, countdown timer and alarm. Data stays in the viewer's browser.">
 <style>
-:root{--bg:#f6f8f7;--card:#fff;--ink:#17211f;--mute:#5f6f6b;--line:#dbe3e0;--acc:#0f6e63;--on:#fff;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
-@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101816;--card:#17221f;--ink:#e8efed;--mute:#98aaa5;--line:#2a3a36;--acc:#5cc7b7;--on:#08201c;color-scheme:dark}}
-:root[data-theme="dark"]{--bg:#101816;--card:#17221f;--ink:#e8efed;--mute:#98aaa5;--line:#2a3a36;--acc:#5cc7b7;--on:#08201c;color-scheme:dark}
+:root{--bg:#fff;--card:#fff;--ink:#33202a;--mute:#86606f;--line:#f6d3e2;--acc:#d6246e;--on:#fff;--gloss:linear-gradient(180deg,#f0559a,#d6246e 55%,#c21860);color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 *{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
 main{max-width:640px;margin:auto;padding:16px}
@@ -28,6 +26,8 @@ small{color:var(--mute)}.done .name{text-decoration:line-through;color:var(--mut
 .bar{position:relative;height:10px;background:var(--line);border-radius:5px;margin-top:4px}.bar i{position:absolute;top:0;bottom:0;background:var(--acc);border-radius:5px}
 #ring{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));background:var(--acc);color:var(--on);padding:14px;border-radius:8px}
 [hidden]{display:none!important}
+.go,.cal .sel,#ring,.bar i{background:var(--gloss);box-shadow:inset 0 1px 0 #ffffff80,0 3px 10px #d6246e40}
+nav{flex-wrap:wrap}nav button{flex:1 0 25%}
 </style></head><body>
 <main>
 <nav id="nav"></nav>
@@ -36,6 +36,8 @@ small{color:var(--mute)}.done .name{text-decoration:line-through;color:var(--mut
  <div class="row" style="margin-top:8px"><label>Start <input type="date" id="tStart"></label><label>Due <input type="date" id="tDue"></label></div>
  <div id="list"></div>
 </section>
+<section id="completed" hidden></section>
+<section id="notes" hidden><button class="go" id="nAdd">Add note</button><div id="nList"></div></section>
 <section id="timeline" hidden></section>
 <section id="calendar" hidden>
  <div class="row"><button id="prev" aria-label="Previous month">‹</button><strong class="grow" id="month" style="text-align:center"></strong><button id="next" aria-label="Next month">›</button></div>
@@ -53,9 +55,10 @@ small{color:var(--mute)}.done .name{text-decoration:line-through;color:var(--mut
 </main>
 <div id="ring" class="row" role="alert" hidden><strong class="grow" id="msg"></strong><button id="stop">Stop</button></div>
 <script>
-const $=id=>document.getElementById(id),tabs=['topics','timeline','calendar','timer','alarm'];
+const $=id=>document.getElementById(id),tabs=['topics','completed','notes','timeline','calendar','timer','alarm'];
 let S={topics:[],alarms:[]},view=new Date(),sel,open=null;
 try{S=JSON.parse(localStorage.getItem('planner'))||S}catch(e){}
+S.notes=S.notes||[];
 const save=()=>{try{localStorage.setItem('planner',JSON.stringify(S))}catch(e){}};
 const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 const nice=s=>s?new Date(s+'T00:00').toLocaleDateString(undefined,{day:'numeric',month:'short'}):'no date';
@@ -66,13 +69,14 @@ sel=iso(new Date());
 tabs.forEach(t=>{const b=btn(t[0].toUpperCase()+t.slice(1),()=>{tabs.forEach((x,i)=>{$(x).hidden=x!==t;$('nav').children[i].className=x===t?'on':''});render()});b.style.padding='8px 2px';$('nav').append(b)});
 $('nav').firstChild.className='on';
 
-function move(i,d){const j=i+d;if(j<0||j>=S.topics.length)return;[S.topics[i],S.topics[j]]=[S.topics[j],S.topics[i]];save();render()}
+function move(i,d){let j=i+d;while(S.topics[j]&&S.topics[j].done)j+=d;if(!S.topics[j])return;[S.topics[i],S.topics[j]]=[S.topics[j],S.topics[i]];save();render()}
 function topics(){
- $('list').replaceChildren(...S.topics.map((t,i)=>{
-  const check=el('input',{type:'checkbox',checked:t.done,ariaLabel:'Done',onchange:()=>{t.done=check.checked;save();render()}});
+ let n=0;$('list').replaceChildren(...S.topics.map((t,i)=>{
+  if(t.done)return '';
+  const check=el('input',{type:'checkbox',checked:t.done,ariaLabel:'Mark completed',onchange:()=>{t.done=check.checked;save();render()}});
   const box=el('div',{className:'item'+(t.done?' done':'')},
    el('div',{className:'row'},check,
-    el('div',{className:'grow'},el('div',{className:'name',textContent:(i+1)+'. '+t.name}),el('small',{textContent:nice(t.start)+' to '+nice(t.due)})),
+    el('div',{className:'grow'},el('div',{className:'name',textContent:(++n)+'. '+t.name}),el('small',{textContent:nice(t.start)+' to '+nice(t.due)})),
     btn('↑',()=>move(i,-1),'Raise priority'),btn('↓',()=>move(i,1),'Lower priority'),btn('Notes',()=>{open=open===t.id?null:t.id;render()})));
   if(open===t.id){
    const notes=el('textarea',{value:t.notes,placeholder:'Notes for this topic',oninput:()=>{t.notes=notes.value;save()}});
@@ -80,7 +84,20 @@ function topics(){
    box.append(notes,el('div',{className:'row'},date('start'),date('due'),btn('Delete topic',e=>{const b=e.target;if(b.dataset.sure){S.topics.splice(i,1);save();render()}else{b.dataset.sure=1;b.textContent='Tap again to delete'}})));
   }
   return box}));
- if(!S.topics.length)$('list').append(el('p',{textContent:'Add your first topic. Use the arrows to put the most important one on top.'}));
+ if(!S.topics.some(t=>!t.done))$('list').append(el('p',{textContent:'No open topics. Add one, and use the arrows to put the most important one on top.'}));
+}
+const del=(list,x,text)=>btn(text,e=>{const b=e.target;if(b.dataset.sure){list.splice(list.indexOf(x),1);save();render()}else{b.dataset.sure=1;b.textContent='Tap again to delete'}});
+function completed(){
+ const L=S.topics.filter(t=>t.done);
+ $('completed').replaceChildren(...L.map(t=>el('div',{className:'item'},
+  el('div',{className:'row'},el('strong',{className:'grow',textContent:'✓ '+t.name}),btn('Restore',()=>{t.done=false;save();render()}),del(S.topics,t,'Delete')),
+  el('small',{textContent:t.notes||''}))));
+ if(!L.length)$('completed').append(el('p',{textContent:'Tick a topic and it moves here.'}));
+}
+function notes(){
+ $('nList').replaceChildren(...S.notes.map(x=>{
+  const a=el('textarea',{value:x.text,placeholder:'Write your note',ariaLabel:'Note',oninput:()=>{x.text=a.value;save()}});
+  return el('div',{className:'item'},a,del(S.notes,x,'Delete note'))}));
 }
 function timeline(){
  const L=S.topics.filter(t=>t.start||t.due).map(t=>{let a=Date.parse(t.start||t.due),b=Date.parse(t.due||t.start);return{t,a:Math.min(a,b),b:Math.max(a,b)+864e5}}).sort((x,y)=>x.a-y.a);
@@ -104,8 +121,9 @@ function calendar(){
 function alarms(){
  $('alarms').replaceChildren(...S.alarms.map((a,i)=>el('div',{className:'item row'},el('strong',{textContent:a.time}),el('span',{className:'grow',textContent:a.label}),btn('Remove',()=>{S.alarms.splice(i,1);save();render()}))));
 }
-function render(){topics();timeline();calendar();alarms()}
+function render(){topics();completed();notes();timeline();calendar();alarms()}
 
+$('nAdd').onclick=()=>{S.notes.unshift({text:''});save();notes()};
 $('add').onclick=()=>{const n=$('tName').value.trim();if(!n)return $('tName').focus();S.topics.push({id:Date.now(),name:n,start:$('tStart').value,due:$('tDue').value,notes:'',done:false});$('tName').value=$('tStart').value=$('tDue').value='';save();render()};
 $('tName').onkeydown=e=>{if(e.key==='Enter')$('add').click()};
 $('prev').onclick=()=>{view=new Date(view.getFullYear(),view.getMonth()-1,1);calendar()};
