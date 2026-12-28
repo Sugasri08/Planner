@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Study Planner</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0f6e63">
+<meta name="claude:search" content="A minimal study planner with topics, notes, priority ordering and a timeline, plus a calendar, countdown timer and alarm. Data stays in the viewer's browser.">
+<style>
+:root{--bg:#f6f8f7;--card:#fff;--ink:#17211f;--mute:#5f6f6b;--line:#dbe3e0;--acc:#0f6e63;--on:#fff;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101816;--card:#17221f;--ink:#e8efed;--mute:#98aaa5;--line:#2a3a36;--acc:#5cc7b7;--on:#08201c;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#101816;--card:#17221f;--ink:#e8efed;--mute:#98aaa5;--line:#2a3a36;--acc:#5cc7b7;--on:#08201c;color-scheme:dark}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:16px}
+nav{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:16px}
+nav button{flex:1;border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:var(--mute)}
+nav button.on{color:var(--ink);border-bottom-color:var(--acc)}
+button,input,select,textarea{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:7px 10px;max-width:100%}
+button{cursor:pointer}.go{background:var(--acc);border-color:var(--acc);color:var(--on)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.grow{flex:1;min-width:0}
+.item{border-bottom:1px solid var(--line);padding:12px 0}
+textarea{width:100%;min-height:90px;margin-top:8px}
+small{color:var(--mute)}.done .name{text-decoration:line-through;color:var(--mute)}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center;margin-top:12px}
+.cal button{padding:8px 0;min-height:46px}.cal .today{border-color:var(--acc);border-width:2px}.cal .sel{background:var(--acc);color:var(--on)}
+.big{font-size:clamp(3rem,18vw,5.5rem);font-weight:200;text-align:center;font-variant-numeric:tabular-nums}
+.center{justify-content:center}
+.bar{position:relative;height:10px;background:var(--line);border-radius:5px;margin-top:4px}.bar i{position:absolute;top:0;bottom:0;background:var(--acc);border-radius:5px}
+#ring{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));background:var(--acc);color:var(--on);padding:14px;border-radius:8px}
+[hidden]{display:none!important}
+</style></head><body>
+<main>
+<nav id="nav"></nav>
+<section id="topics">
+ <div class="row"><input id="tName" class="grow" placeholder="New topic" aria-label="Topic name"><button class="go" id="add">Add topic</button></div>
+ <div class="row" style="margin-top:8px"><label>Start <input type="date" id="tStart"></label><label>Due <input type="date" id="tDue"></label></div>
+ <div id="list"></div>
+</section>
+<section id="timeline" hidden></section>
+<section id="calendar" hidden>
+ <div class="row"><button id="prev" aria-label="Previous month">‹</button><strong class="grow" id="month" style="text-align:center"></strong><button id="next" aria-label="Next month">›</button></div>
+ <div class="cal" id="grid"></div><div id="day"></div>
+</section>
+<section id="timer" hidden>
+ <div class="big" id="clock">25:00</div>
+ <div class="row center"><label>Minutes <input type="number" id="mins" value="25" min="1" max="600" style="width:90px"></label><button class="go" id="start">Start</button><button id="reset">Reset</button></div>
+</section>
+<section id="alarm" hidden>
+ <div class="row"><input type="time" id="aTime" aria-label="Alarm time"><input id="aLabel" class="grow" placeholder="Label" aria-label="Alarm label"><button class="go" id="aAdd">Set alarm</button></div>
+ <div id="alarms"></div>
+ <p><small>Alarms repeat daily and ring only while this page is open. For wake-ups, use your phone’s clock.</small></p>
+</section>
+</main>
+<div id="ring" class="row" role="alert" hidden><strong class="grow" id="msg"></strong><button id="stop">Stop</button></div>
+<script>
+const $=id=>document.getElementById(id),tabs=['topics','timeline','calendar','timer','alarm'];
+let S={topics:[],alarms:[]},view=new Date(),sel,open=null;
+try{S=JSON.parse(localStorage.getItem('planner'))||S}catch(e){}
+const save=()=>{try{localStorage.setItem('planner',JSON.stringify(S))}catch(e){}};
+const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const nice=s=>s?new Date(s+'T00:00').toLocaleDateString(undefined,{day:'numeric',month:'short'}):'no date';
+const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e};
+const btn=(text,fn,label)=>{const b=el('button',{textContent:text,onclick:fn});if(label)b.ariaLabel=label;return b};
+sel=iso(new Date());
+
+tabs.forEach(t=>{const b=btn(t[0].toUpperCase()+t.slice(1),()=>{tabs.forEach((x,i)=>{$(x).hidden=x!==t;$('nav').children[i].className=x===t?'on':''});render()});b.style.padding='8px 2px';$('nav').append(b)});
+$('nav').firstChild.className='on';
+
+function move(i,d){const j=i+d;if(j<0||j>=S.topics.length)return;[S.topics[i],S.topics[j]]=[S.topics[j],S.topics[i]];save();render()}
+function topics(){
+ $('list').replaceChildren(...S.topics.map((t,i)=>{
+  const check=el('input',{type:'checkbox',checked:t.done,ariaLabel:'Done',onchange:()=>{t.done=check.checked;save();render()}});
+  const box=el('div',{className:'item'+(t.done?' done':'')},
+   el('div',{className:'row'},check,
+    el('div',{className:'grow'},el('div',{className:'name',textContent:(i+1)+'. '+t.name}),el('small',{textContent:nice(t.start)+' to '+nice(t.due)})),
+    btn('↑',()=>move(i,-1),'Raise priority'),btn('↓',()=>move(i,1),'Lower priority'),btn('Notes',()=>{open=open===t.id?null:t.id;render()})));
+  if(open===t.id){
+   const notes=el('textarea',{value:t.notes,placeholder:'Notes for this topic',oninput:()=>{t.notes=notes.value;save()}});
+   const date=(k)=>{const d=el('input',{type:'date',value:t[k],onchange:()=>{t[k]=d.value;save();render()}});return el('label',{},k==='start'?'Start ':'Due ',d)};
+   box.append(notes,el('div',{className:'row'},date('start'),date('due'),btn('Delete topic',e=>{const b=e.target;if(b.dataset.sure){S.topics.splice(i,1);save();render()}else{b.dataset.sure=1;b.textContent='Tap again to delete'}})));
+  }
+  return box}));
+ if(!S.topics.length)$('list').append(el('p',{textContent:'Add your first topic. Use the arrows to put the most important one on top.'}));
+}
+function timeline(){
+ const L=S.topics.filter(t=>t.start||t.due).map(t=>{let a=Date.parse(t.start||t.due),b=Date.parse(t.due||t.start);return{t,a:Math.min(a,b),b:Math.max(a,b)+864e5}}).sort((x,y)=>x.a-y.a);
+ const min=Math.min(...L.map(x=>x.a)),span=Math.max(...L.map(x=>x.b))-min;
+ $('timeline').replaceChildren(...L.map(x=>{const i=el('i');i.style.left=(x.a-min)/span*100+'%';i.style.width=(x.b-x.a)/span*100+'%';
+  return el('div',{className:'item'+(x.t.done?' done':'')},el('div',{className:'name',textContent:x.t.name}),el('small',{textContent:nice(x.t.start)+' to '+nice(x.t.due)}),el('div',{className:'bar'},i))}));
+ if(!L.length)$('timeline').append(el('p',{textContent:'Give a topic a start or due date to see it here.'}));
+}
+function calendar(){
+ const y=view.getFullYear(),m=view.getMonth();
+ $('month').textContent=view.toLocaleDateString(undefined,{month:'long',year:'numeric'});
+ const cells=['Su','Mo','Tu','We','Th','Fr','Sa'].map(d=>el('small',{textContent:d}));
+ for(let i=new Date(y,m,1).getDay();i>0;i--)cells.push(el('span'));
+ for(let d=1;d<=new Date(y,m+1,0).getDate();d++){
+  const k=iso(new Date(y,m,d)),b=btn(d+(S.topics.some(t=>t.due===k)?' •':''),()=>{sel=k;render()});
+  b.className=(k===sel?'sel ':'')+(k===iso(new Date())?'today':'');cells.push(b)}
+ $('grid').replaceChildren(...cells);
+ const due=S.topics.filter(t=>t.due===sel);
+ $('day').replaceChildren(el('p',{textContent:due.length?'Due '+nice(sel)+':':'Nothing due on '+nice(sel)+'.'}),...due.map(t=>el('div',{className:'item',textContent:t.name})));
+}
+function alarms(){
+ $('alarms').replaceChildren(...S.alarms.map((a,i)=>el('div',{className:'item row'},el('strong',{textContent:a.time}),el('span',{className:'grow',textContent:a.label}),btn('Remove',()=>{S.alarms.splice(i,1);save();render()}))));
+}
+function render(){topics();timeline();calendar();alarms()}
+
+$('add').onclick=()=>{const n=$('tName').value.trim();if(!n)return $('tName').focus();S.topics.push({id:Date.now(),name:n,start:$('tStart').value,due:$('tDue').value,notes:'',done:false});$('tName').value=$('tStart').value=$('tDue').value='';save();render()};
+$('tName').onkeydown=e=>{if(e.key==='Enter')$('add').click()};
+$('prev').onclick=()=>{view=new Date(view.getFullYear(),view.getMonth()-1,1);calendar()};
+$('next').onclick=()=>{view=new Date(view.getFullYear(),view.getMonth()+1,1);calendar()};
+$('aAdd').onclick=()=>{const time=$('aTime').value;if(!time)return $('aTime').focus();audio();S.alarms.push({time,label:$('aLabel').value,last:''});$('aLabel').value='';save();render()};
+
+let ctx,beeping;
+function audio(){try{ctx=ctx||new AudioContext();ctx.resume()}catch(e){}}
+function beep(){try{const o=ctx.createOscillator();o.frequency.value=880;o.connect(ctx.destination);o.start();o.stop(ctx.currentTime+.3)}catch(e){}}
+function ring(text){$('msg').textContent=text;$('ring').hidden=false;clearInterval(beeping);beep();beeping=setInterval(beep,800)}
+$('stop').onclick=()=>{clearInterval(beeping);$('ring').hidden=true};
+document.addEventListener('click',audio);
+
+let left=1500,end=0;
+const show=()=>$('clock').textContent=String(Math.floor(left/60)).padStart(2,'0')+':'+String(left%60).padStart(2,'0');
+const reset=()=>{end=0;left=Math.max(1,Math.round(+$('mins').value||25))*60;$('start').textContent='Start';show()};
+$('reset').onclick=reset;$('mins').onchange=reset;
+$('start').onclick=()=>{if(end){left=Math.max(0,Math.ceil((end-Date.now())/1000));end=0;$('start').textContent='Resume'}else{if(!left)reset();end=Date.now()+left*1000;$('start').textContent='Pause'}show()};
+setInterval(()=>{
+ if(end){left=Math.max(0,Math.ceil((end-Date.now())/1000));show();if(!left){end=0;$('start').textContent='Start';ring('Time’s up')}}
+ const now=new Date(),hm=now.toTimeString().slice(0,5),key=iso(now)+hm;
+ S.alarms.forEach(a=>{if(a.time===hm&&a.last!==key){a.last=key;save();ring(a.label||'Alarm '+hm)}});
+},500);
+render();
+</script><script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js')</script>
+</body></html>
